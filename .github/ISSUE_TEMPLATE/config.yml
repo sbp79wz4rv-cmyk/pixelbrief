@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/sbp79wz4rv-cmyk/pixelbrief/security/advisories/new
+    about: Report vulnerabilities privately instead of opening a public issue.
