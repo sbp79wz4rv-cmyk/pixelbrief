@@ -6,7 +6,7 @@ const background = await readFile(new URL("../background.js", import.meta.url), 
 const content = await readFile(new URL("../content.js", import.meta.url), "utf8");
 
 assert.equal(manifest.manifest_version, 3);
-assert.equal(manifest.version, "0.3.1");
+assert.equal(manifest.version, "0.3.2");
 assert.equal(manifest.background.service_worker, "background.js");
 assert.deepEqual(manifest.permissions.sort(), ["activeTab", "clipboardWrite", "scripting"].sort());
 assert.ok(!manifest.host_permissions, "MVP should not request persistent host access");
@@ -15,7 +15,11 @@ assert.match(content, /class PixelBriefEditor/);
 assert.match(content, /Edit/);
 assert.match(content, /Lock/);
 assert.match(content, /Mark/);
-assert.match(content, /回填到 ChatGPT/);
+assert.match(content, /附带所选原图并回填/);
+assert.match(content, /PixelBrief-target\.png/);
+assert.match(content, /attachTargetImage/);
+assert.match(content, /findPromptInput/);
+assert.match(content, /禁止改用对话中的上一张或最近一张图片/);
 assert.match(content, /event\.composedPath\(\)/);
 assert.match(content, /isEditableKeyboardTarget/);
 assert.match(content, /context-stroke/);

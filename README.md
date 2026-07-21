@@ -20,6 +20,7 @@ It adds a focused annotation workspace to images on the ChatGPT website. Designe
 - Canvas zoom, fit, and pan controls.
 - 100%, 120%, and 140% interface sizes with a two-column large-screen toolbar.
 - Per-image local draft recovery.
+- The selected source image is attached to the current message, so an older conversation image can be edited without falling back to the most recent image.
 - Copy a structured instruction or an annotated reference image.
 - Fill the instruction into ChatGPT without automatically sending it.
 
@@ -39,7 +40,7 @@ The extension requests only `activeTab`, `scripting`, and `clipboardWrite`. See 
 
 ### Release package
 
-1. Download `PixelBrief-0.3.1.zip` from the [latest release](https://github.com/sbp79wz4rv-cmyk/pixelbrief/releases/latest).
+1. Download the `PixelBrief-*.zip` package from the [latest release](https://github.com/sbp79wz4rv-cmyk/pixelbrief/releases/latest).
 2. Extract the ZIP file.
 3. Open `edge://extensions` or `chrome://extensions`.
 4. Enable **Developer mode**.
