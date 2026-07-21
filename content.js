@@ -37,6 +37,7 @@
     constructor() {
       this.enabled = true;
       this.activeImage = null;
+      this.hoverTargetImage = null;
       this.editor = null;
       this.listeners = [];
       this.createHoverAction();
@@ -79,6 +80,11 @@
 
     refreshCandidate() {
       if (!this.enabled || this.editor) return;
+      if (this.hoverTargetImage?.isConnected && this.hoverButton.style.display !== "none" && this.isCandidateImage(this.hoverTargetImage)) {
+        this.activeImage = this.hoverTargetImage;
+        this.positionHoverAction();
+        return;
+      }
       const candidates = Array.from(document.images)
         .filter((image) => this.isCandidateImage(image))
         .map((image) => {
@@ -94,6 +100,7 @@
         return;
       }
       this.activeImage = candidates[0].image;
+      this.hoverTargetImage = this.activeImage;
       this.hoverButton.style.display = "inline-flex";
       this.positionHoverAction();
     }
@@ -182,10 +189,11 @@
       this.hoverButton = this.hoverRoot.querySelector(".edit-image");
       this.toastNode = this.hoverRoot.querySelector(".toast");
       this.hoverButton.addEventListener("click", () => {
-        if (this.activeImage) this.openEditor(this.activeImage);
+        const targetImage = this.hoverTargetImage || this.activeImage;
+        if (targetImage) this.openEditor(targetImage);
       });
       this.hoverButton.addEventListener("pointerenter", () => clearTimeout(this.hideTimer));
-      this.hoverButton.addEventListener("pointerleave", () => this.refreshCandidate());
+      this.hoverButton.addEventListener("pointerleave", () => this.scheduleHide());
     }
 
     onPointerOver(event) {
@@ -193,6 +201,7 @@
       const image = event.target?.closest?.("img");
       if (!image || !this.isCandidateImage(image)) return;
       this.activeImage = image;
+      this.hoverTargetImage = image;
       clearTimeout(this.hideTimer);
       this.positionHoverAction();
       this.hoverButton.style.display = "inline-flex";
@@ -200,12 +209,20 @@
 
     onPointerOut(event) {
       if (!this.activeImage || this.editor) return;
+      const image = event.target?.closest?.("img");
+      if (!image || image !== this.hoverTargetImage) return;
+      const next = event.relatedTarget;
+      if (next instanceof Node && (image.contains(next) || this.hoverButton.contains(next))) return;
+      this.scheduleHide();
     }
 
     scheduleHide() {
       clearTimeout(this.hideTimer);
       this.hideTimer = setTimeout(() => {
-        if (!this.editor) this.hoverButton.style.display = "none";
+        if (!this.editor) {
+          this.hoverButton.style.display = "none";
+          this.hoverTargetImage = null;
+        }
       }, 180);
     }
 
@@ -219,8 +236,9 @@
     }
 
     positionHoverAction() {
-      if (!this.activeImage || this.hoverButton.style.display === "none") return;
-      const rect = this.activeImage.getBoundingClientRect();
+      const targetImage = this.hoverTargetImage || this.activeImage;
+      if (!targetImage || this.hoverButton.style.display === "none") return;
+      const rect = targetImage.getBoundingClientRect();
       const top = Math.max(12, rect.top + 12);
       const left = Math.min(window.innerWidth - 134, Math.max(12, rect.right - 126));
       this.hoverButton.style.top = `${top}px`;
@@ -228,6 +246,7 @@
     }
 
     async openEditor(image) {
+      const selectedImage = image;
       this.hoverButton.style.display = "none";
       this.toast("正在打开标注台。");
       const rect = image.getBoundingClientRect();
@@ -243,10 +262,16 @@
           this.activeImage = null;
           requestAnimationFrame(() => this.refreshCandidate());
         },
-        onApply: async (prompt) => {
+        onApply: async (prompt, targetBlob) => {
+          const attached = await this.attachTargetImage(targetBlob);
           const result = this.insertPrompt(prompt);
           if (result.ok) {
-            this.toast(result.appended ? "修改指令已追加到 ChatGPT 输入框。" : "修改指令已填入 ChatGPT 输入框。");
+            if (attached) {
+              this.toast(result.appended ? "所选原图已附带，修改指令已追加。" : "所选原图和修改指令已回填。发送前请确认附件正确。");
+            } else {
+              await copyImage(targetBlob).catch(() => null);
+              this.toast("未能自动附带原图，目标原图已复制。请粘贴到本条消息后再发送。");
+            }
             return true;
           }
           await copyText(prompt);
@@ -255,6 +280,39 @@
         },
         notify: (message) => this.toast(message)
       });
+      this.activeImage = selectedImage;
+      this.hoverTargetImage = selectedImage;
+    }
+
+    async attachTargetImage(blob) {
+      if (!(blob instanceof Blob)) return false;
+      const promptInput = this.findPromptInput();
+      const promptForm = promptInput?.closest?.("form");
+      const inputs = Array.from(document.querySelectorAll("input[type='file']"))
+        .filter((input) => !input.disabled)
+        .sort((a, b) => {
+          const score = (input) =>
+            (promptForm?.contains(input) ? 4 : 0) +
+            (input.accept.includes("image") ? 2 : 0) +
+            (!input.accept ? 1 : 0);
+          return score(b) - score(a);
+        });
+      const input = inputs.find((candidate) => !candidate.accept || candidate.accept.includes("image"));
+      if (!input || typeof DataTransfer === "undefined" || typeof File === "undefined") return false;
+      try {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([blob], "PixelBrief-target.png", { type: "image/png" }));
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files")?.set;
+        if (setter) setter.call(input, transfer.files);
+        else input.files = transfer.files;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        return true;
+      } catch (error) {
+        console.warn("PixelBrief target image attachment failed", error);
+        return false;
+      }
     }
 
     async captureImageFallback(rect) {
@@ -292,23 +350,7 @@
     }
 
     insertPrompt(prompt) {
-      const selectors = [
-        "#prompt-textarea",
-        "textarea[data-id='root']",
-        "form textarea",
-        "[contenteditable='true'][data-lexical-editor='true']",
-        "[contenteditable='true'][role='textbox']"
-      ];
-      const candidates = selectors
-        .flatMap((selector) => Array.from(document.querySelectorAll(selector)))
-        .filter((node, index, all) => all.indexOf(node) === index)
-        .filter((node) => {
-          const rect = node.getBoundingClientRect();
-          return rect.width > 180 && rect.height > 20 && rect.bottom > 0;
-        })
-        .sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top);
-
-      const input = candidates[0];
+      const input = this.findPromptInput();
       if (!input) return { ok: false, appended: false };
       input.focus();
 
@@ -338,6 +380,24 @@
       }
       input.dispatchEvent(new Event("change", { bubbles: true }));
       return { ok: true, appended: Boolean(previous) };
+    }
+
+    findPromptInput() {
+      const selectors = [
+        "#prompt-textarea",
+        "textarea[data-id='root']",
+        "form textarea",
+        "[contenteditable='true'][data-lexical-editor='true']",
+        "[contenteditable='true'][role='textbox']"
+      ];
+      return selectors
+        .flatMap((selector) => Array.from(document.querySelectorAll(selector)))
+        .filter((node, index, all) => all.indexOf(node) === index)
+        .filter((node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 180 && rect.height > 20 && rect.bottom > 0;
+        })
+        .sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0] || null;
     }
 
     toggle() {
@@ -485,8 +545,22 @@
       this.nodes.copyImage.addEventListener("click", () => this.copyAnnotatedImage());
       this.nodes.apply.addEventListener("click", async () => {
         if (!this.validateAnnotations()) return;
-        const applied = await this.options.onApply(this.buildPrompt());
-        if (applied) this.close();
+        const originalLabel = this.nodes.apply.textContent;
+        this.nodes.apply.disabled = true;
+        this.nodes.apply.textContent = "正在绑定所选原图";
+        try {
+          const targetBlob = await this.buildSourceBlob();
+          const applied = await this.options.onApply(this.buildPrompt(), targetBlob);
+          if (applied) this.close();
+        } catch (error) {
+          console.warn("PixelBrief target image export failed", error);
+          this.options.notify("无法读取所选原图。请先确保图片完整显示，再重新标注。");
+        } finally {
+          if (this.nodes.apply?.isConnected) {
+            this.nodes.apply.textContent = originalLabel;
+            this.updateActions();
+          }
+        }
       });
 
       this.keyHandler = (event) => {
@@ -1207,7 +1281,7 @@
 
     buildPrompt() {
       const lines = [
-        "请以本轮上一张原图为唯一基准完成以下修改。标注线、编号和坐标仅用于定位，最终图片中不要保留这些标记。",
+        "请仅以本条消息附带的 PixelBrief-target.png 为唯一图像基准完成以下修改，禁止改用对话中的上一张或最近一张图片。如果本条消息未附带该目标原图，请先提示我补充图片，不要开始生成。标注线、编号和坐标仅用于定位，最终图片中不要保留这些标记。",
         LOCKED_REGION_RULE,
         "",
         "坐标使用 0-1000 标准化坐标，原点位于图片左上角："
@@ -1252,13 +1326,7 @@
     }
 
     async buildAnnotatedBlob() {
-      let source;
-      try {
-        source = await loadImage(this.options.sourceUrl, true);
-      } catch {
-        if (!this.options.fallback?.dataUrl) throw new Error("No export source");
-        source = await loadImage(this.options.fallback.dataUrl);
-      }
+      const source = await this.loadExportSource();
 
       const maxEdge = 2400;
       const scale = Math.min(1, maxEdge / Math.max(source.naturalWidth, source.naturalHeight));
@@ -1269,6 +1337,27 @@
       context.drawImage(source, 0, 0, canvas.width, canvas.height);
       drawAnnotations(context, this.annotations, canvas.width, canvas.height);
       return canvasToBlob(canvas);
+    }
+
+    async buildSourceBlob() {
+      const source = await this.loadExportSource();
+      const maxEdge = 2400;
+      const scale = Math.min(1, maxEdge / Math.max(source.naturalWidth, source.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(source.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(source.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      return canvasToBlob(canvas);
+    }
+
+    async loadExportSource() {
+      try {
+        return await loadImage(this.options.sourceUrl, true);
+      } catch {
+        if (!this.options.fallback?.dataUrl) throw new Error("No export source");
+        return loadImage(this.options.fallback.dataUrl);
+      }
     }
 
     close() {
@@ -1401,7 +1490,7 @@
             <div class="brief-actions">
               <button class="secondary-button" data-action="copy-image" type="button">复制标注图</button>
               <button class="secondary-button" data-action="copy-prompt" type="button">复制指令</button>
-              <button class="primary-button" data-action="apply" type="button">回填到 ChatGPT</button>
+              <button class="primary-button" data-action="apply" type="button">附带所选原图并回填</button>
             </div>
           </div>
         </footer>
@@ -2063,6 +2152,11 @@
     textarea.select();
     document.execCommand("copy");
     textarea.remove();
+  }
+
+  async function copyImage(blob) {
+    if (!navigator.clipboard?.write || !globalThis.ClipboardItem) throw new Error("Image clipboard unavailable");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   }
 
   function downloadBlob(blob, name) {

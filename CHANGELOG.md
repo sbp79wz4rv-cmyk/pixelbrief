@@ -4,6 +4,14 @@ All notable changes to PixelBrief are documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] - 2026-07-21
+
+### Fixed
+
+- The hover action now stays bound to the image the user actually selected.
+- Applying annotations now attaches the selected source image to the current ChatGPT message instead of referring to the previous conversation image.
+- Generated instructions explicitly stop when the selected source image could not be attached, preventing edits from targeting the wrong image.
+
 ## [0.3.1] - 2026-07-17
 
 ### Added

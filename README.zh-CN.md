@@ -20,6 +20,7 @@ PixelBrief 是一个开源浏览器扩展，可以在 AI 生成图片上直接�
 - 画布缩放、适应和拖动。
 - 100%、120%、140% 三档界面大小，大字号使用双列工具栏。
 - 按图片在本地恢复未完成草稿。
+- 自动把你实际选择的原图附带到当前消息，修改前面任意一张历史图片时不会误用最近一张图。
 - 复制结构化指令或带标记的参考图。
 - 将指令回填到 ChatGPT，但不会自动发送。
 
@@ -39,7 +40,7 @@ PixelBrief 是一个开源浏览器扩展，可以在 AI 生成图片上直接�
 
 ### Release 安装包
 
-1. 从[最新版本](https://github.com/sbp79wz4rv-cmyk/pixelbrief/releases/latest)下载 `PixelBrief-0.3.1.zip`。
+1. 从[最新版本](https://github.com/sbp79wz4rv-cmyk/pixelbrief/releases/latest)下载 `PixelBrief-*.zip` 安装包。
 2. 解压 ZIP，不能直接选择压缩包。
 3. 打开 `edge://extensions` 或 `chrome://extensions`。
 4. 开启“开发人员模式”。
@@ -57,7 +58,7 @@ PixelBrief 是一个开源浏览器扩展，可以在 AI 生成图片上直接�
 3. 将鼠标移到生成图片上，点击“标注修改”。
 4. 添加修改区或保护区。
 5. 为每个修改区填写目标结果。
-6. 点击“回填到 ChatGPT”，检查指令后由你决定是否发送。
+6. 点击“附带所选原图并回填”，确认输入框中附带的是刚才选择的目标原图，再决定是否发送。
 
 顶部 `A-` 和 `A+` 可以调整界面大小，PixelBrief 会为当前网站记住设置。
 
