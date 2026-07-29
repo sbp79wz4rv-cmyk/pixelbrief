@@ -4,6 +4,24 @@ All notable changes to PixelBrief are documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-07-29
+
+### Added
+
+- A dedicated canvas expansion mode that does not require annotations.
+- Nine common ecommerce aspect ratios: 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and 16:9.
+- A live target-canvas preview with calculated source and target pixel dimensions.
+- Strict outpainting instructions that lock every original pixel and generate only the newly added canvas area.
+- Per-image recovery of the selected editing mode and target aspect ratio.
+
+## [0.3.3] - 2026-07-26
+
+### Fixed
+
+- Portrait images rendered slightly narrower than 240 px in ChatGPT's image viewer are now recognized.
+- Generated images wrapped in ChatGPT button containers are no longer mistaken for small interface icons.
+- Candidate detection now uses the rendered short edge, long edge, and visible area while still excluding thumbnails and navigation artwork.
+
 ## [0.3.2] - 2026-07-21
 
 ### Fixed

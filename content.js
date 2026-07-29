@@ -31,7 +31,27 @@
     { id: "comfortable", label: "120%" },
     { id: "large", label: "140%" }
   ];
+  const EXPAND_RATIOS = [
+    { id: "1:1", width: 1, height: 1 },
+    { id: "2:3", width: 2, height: 3 },
+    { id: "3:2", width: 3, height: 2 },
+    { id: "3:4", width: 3, height: 4 },
+    { id: "4:3", width: 4, height: 3 },
+    { id: "4:5", width: 4, height: 5 },
+    { id: "5:4", width: 5, height: 4 },
+    { id: "9:16", width: 9, height: 16 },
+    { id: "16:9", width: 16, height: 9 }
+  ];
   const UI_SIZE_STORAGE_KEY = "pixelbrief-ui-size";
+
+  function calculateExpandedDimensions(sourceWidth, sourceHeight, ratio) {
+    if (!sourceWidth || !sourceHeight || !ratio) return null;
+    const scale = Math.max(
+      Math.ceil(sourceWidth / ratio.width),
+      Math.ceil(sourceHeight / ratio.height)
+    );
+    return { width: scale * ratio.width, height: scale * ratio.height };
+  }
 
   class PixelBriefController {
     constructor() {
@@ -229,9 +249,12 @@
     isCandidateImage(image) {
       if (image.dataset.pixelbriefIgnore === "true") return false;
       const rect = image.getBoundingClientRect();
-      if (rect.width < 240 || rect.height < 180) return false;
+      const shortEdge = Math.min(rect.width, rect.height);
+      const longEdge = Math.max(rect.width, rect.height);
+      const renderedArea = rect.width * rect.height;
+      if (shortEdge < 120 || longEdge < 260 || renderedArea < 30000) return false;
       if ((image.naturalWidth || 0) < 320 || (image.naturalHeight || 0) < 240) return false;
-      if (image.closest("nav, header, button, [role='button']") && rect.width < 480) return false;
+      if (image.closest("nav, header")) return false;
       return rect.bottom > 0 && rect.top < window.innerHeight;
     }
 
@@ -428,6 +451,8 @@
       this.selectedId = null;
       this.tool = "region";
       this.intent = "edit";
+      this.mode = "annotate";
+      this.aspectRatio = "1:1";
       this.annotationColor = ANNOTATION_COLORS[0].value;
       this.annotationWidth = ANNOTATION_WIDTHS[1].value;
       this.zoom = 1;
@@ -447,6 +472,7 @@
       this.root = this.host.attachShadow({ mode: "open" });
       this.root.innerHTML = `<style>${editorStyles()}</style>${editorTemplate()}`;
       this.root.querySelector(".editor-shell").dataset.uiSize = this.uiSize;
+      this.root.querySelector(".editor-shell").dataset.editorMode = this.mode;
       document.documentElement.appendChild(this.host);
       this.previousOverflow = document.documentElement.style.overflow;
       document.documentElement.style.overflow = "hidden";
@@ -465,6 +491,11 @@
         instruction: this.root.querySelector(".instruction-input"),
         instructionLabel: this.root.querySelector(".instruction-label"),
         instructionHelp: this.root.querySelector(".instruction-help"),
+        modeButtons: Array.from(this.root.querySelectorAll("[data-editor-mode]")),
+        ratioButtons: Array.from(this.root.querySelectorAll("[data-aspect-ratio]")),
+        sourceDimensions: this.root.querySelector(".source-dimensions"),
+        targetDimensions: this.root.querySelector(".target-dimensions"),
+        expandDirection: this.root.querySelector(".expand-direction"),
         colors: Array.from(this.root.querySelectorAll("[data-annotation-color]")),
         widths: Array.from(this.root.querySelectorAll("[data-annotation-width]")),
         intents: Array.from(this.root.querySelectorAll("[data-intent]")),
@@ -472,6 +503,8 @@
         deleteButton: this.root.querySelector("[data-action='delete']"),
         list: this.root.querySelector(".annotation-list"),
         count: this.root.querySelector(".annotation-count"),
+        briefTitle: this.root.querySelector(".brief-title-text"),
+        policyLock: this.root.querySelector(".policy-lock"),
         globalNote: this.root.querySelector(".global-note"),
         copyPrompt: this.root.querySelector("[data-action='copy-prompt']"),
         copyImage: this.root.querySelector("[data-action='copy-image']"),
@@ -489,6 +522,7 @@
       this.loadSourceImage();
       this.syncIntentButtons();
       this.setTool("region");
+      this.syncModeUi();
       this.render();
       if (this.restoredDraft) setTimeout(() => this.options.notify("已恢复这张图片上次未完成的标注草稿。"), 120);
     }
@@ -497,6 +531,12 @@
       this.nodes.close.addEventListener("click", () => this.close());
       this.root.querySelectorAll("[data-tool]").forEach((button) => {
         button.addEventListener("click", () => this.setTool(button.dataset.tool));
+      });
+      this.nodes.modeButtons.forEach((button) => {
+        button.addEventListener("click", () => this.setMode(button.dataset.editorMode));
+      });
+      this.nodes.ratioButtons.forEach((button) => {
+        button.addEventListener("click", () => this.setAspectRatio(button.dataset.aspectRatio));
       });
       this.nodes.intents.forEach((button) => {
         button.addEventListener("click", () => this.setIntent(button.dataset.intent, button.dataset.intentScope !== "new"));
@@ -540,14 +580,14 @@
       this.nodes.copyPrompt.addEventListener("click", async () => {
         if (!this.validateAnnotations()) return;
         await copyText(this.buildPrompt());
-        this.options.notify("结构化修改指令已复制。");
+        this.options.notify(this.mode === "expand" ? "画幅扩展指令已复制。" : "结构化修改指令已复制。");
       });
       this.nodes.copyImage.addEventListener("click", () => this.copyAnnotatedImage());
       this.nodes.apply.addEventListener("click", async () => {
         if (!this.validateAnnotations()) return;
         const originalLabel = this.nodes.apply.textContent;
         this.nodes.apply.disabled = true;
-        this.nodes.apply.textContent = "正在绑定所选原图";
+        this.nodes.apply.textContent = this.mode === "expand" ? "正在绑定扩图原图" : "正在绑定所选原图";
         try {
           const targetBlob = await this.buildSourceBlob();
           const applied = await this.options.onApply(this.buildPrompt(), targetBlob);
@@ -568,6 +608,7 @@
         const editing = event.composedPath().some((target) => isEditableKeyboardTarget(target));
         if (event.key === "Escape" && !editing) this.close();
         if (editing) return;
+        if (this.mode === "expand") return;
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
           event.preventDefault();
           event.shiftKey ? this.redo() : this.undo();
@@ -631,6 +672,74 @@
       this.root.querySelector("[data-action='ui-larger']").disabled = index === UI_SIZES.length - 1;
     }
 
+    selectedAspectRatio() {
+      return EXPAND_RATIOS.find((ratio) => ratio.id === this.aspectRatio) || EXPAND_RATIOS[0];
+    }
+
+    setMode(mode) {
+      if (mode !== "annotate" && mode !== "expand") return;
+      this.mode = mode;
+      this.drag = null;
+      this.nodes.preview.replaceChildren(createArrowDefs());
+      this.syncModeUi();
+      this.render();
+      requestAnimationFrame(() => this.fitStage());
+    }
+
+    setAspectRatio(aspectRatio) {
+      if (!EXPAND_RATIOS.some((ratio) => ratio.id === aspectRatio)) return;
+      this.aspectRatio = aspectRatio;
+      this.syncModeUi();
+      this.render();
+      requestAnimationFrame(() => this.fitStage());
+    }
+
+    syncModeUi() {
+      const shell = this.root.querySelector(".editor-shell");
+      shell.dataset.editorMode = this.mode;
+      this.root.querySelectorAll("[data-tool], [data-intent-scope='new']").forEach((button) => {
+        button.disabled = this.mode === "expand";
+      });
+      this.nodes.modeButtons.forEach((button) => {
+        const active = button.dataset.editorMode === this.mode;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", String(active));
+      });
+      this.nodes.ratioButtons.forEach((button) => {
+        const active = button.dataset.aspectRatio === this.aspectRatio;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-checked", String(active));
+      });
+      if (this.mode === "expand") {
+        this.root.querySelector(".current-tool").textContent = "扩展画幅";
+        this.nodes.apply.textContent = "附带原图并扩展画幅";
+      } else {
+        this.setTool(this.tool);
+        this.nodes.apply.textContent = "附带所选原图并回填";
+      }
+      this.updateExpandInfo();
+    }
+
+    updateExpandInfo() {
+      if (!this.nodes?.sourceDimensions) return;
+      const width = Math.round(this.imageWidth || this.options.naturalWidth || 0);
+      const height = Math.round(this.imageHeight || this.options.naturalHeight || 0);
+      const target = calculateExpandedDimensions(width, height, this.selectedAspectRatio());
+      this.nodes.sourceDimensions.textContent = width && height ? `${width} × ${height} px` : "读取中";
+      this.nodes.targetDimensions.textContent = target ? `${target.width} × ${target.height} px` : "读取中";
+      if (!target || !width || !height) {
+        this.nodes.expandDirection.textContent = "将自动计算新增画布区域";
+      } else if (target.width === width && target.height === height) {
+        this.nodes.expandDirection.textContent = "当前图片已是该比例，无需扩展";
+      } else if (target.width > width && target.height > height) {
+        this.nodes.expandDirection.textContent = `左右各扩展约 ${Math.round((target.width - width) / 2)} px，上下各扩展约 ${Math.round((target.height - height) / 2)} px`;
+      } else if (target.width > width) {
+        this.nodes.expandDirection.textContent = `左右各扩展约 ${Math.round((target.width - width) / 2)} px`;
+      } else {
+        this.nodes.expandDirection.textContent = `上下各扩展约 ${Math.round((target.height - height) / 2)} px`;
+      }
+    }
+
     async loadSourceImage() {
       const image = this.nodes.image;
       const fallback = this.options.fallback?.dataUrl;
@@ -653,6 +762,7 @@
           this.imageHeight = image.naturalHeight;
         }
         this.nodes.status.textContent = `${Math.round(this.imageWidth)} × ${Math.round(this.imageHeight)} px`;
+        this.updateExpandInfo();
         this.fitStage();
       });
       image.addEventListener("error", useFallback);
@@ -662,18 +772,24 @@
     fitStage() {
       if (!this.nodes.image.complete || !this.nodes.image.naturalWidth) return;
       const viewport = this.nodes.viewport.getBoundingClientRect();
-      const ratio = (this.imageWidth || this.nodes.image.naturalWidth) / (this.imageHeight || this.nodes.image.naturalHeight);
+      const sourceWidth = this.imageWidth || this.nodes.image.naturalWidth;
+      const sourceHeight = this.imageHeight || this.nodes.image.naturalHeight;
+      const target = this.mode === "expand"
+        ? calculateExpandedDimensions(sourceWidth, sourceHeight, this.selectedAspectRatio())
+        : { width: sourceWidth, height: sourceHeight };
       const maxWidth = Math.max(260, viewport.width - 112);
       const maxHeight = Math.max(220, viewport.height - 96);
-      let width = maxWidth;
-      let height = width / ratio;
-      if (height > maxHeight) {
-        height = maxHeight;
-        width = height * ratio;
-      }
+      const scale = Math.min(maxWidth / target.width, maxHeight / target.height);
+      const width = sourceWidth * scale;
+      const height = sourceHeight * scale;
+      const targetWidth = target.width * scale;
+      const targetHeight = target.height * scale;
       this.baseStageSize = { width, height };
       this.nodes.stage.style.width = `${width}px`;
       this.nodes.stage.style.height = `${height}px`;
+      this.nodes.stage.style.setProperty("--expand-frame-width", `${targetWidth}px`);
+      this.nodes.stage.style.setProperty("--expand-frame-height", `${targetHeight}px`);
+      this.nodes.stage.dataset.expandReady = String(this.mode === "expand");
       this.updateStageTransform();
     }
 
@@ -762,11 +878,14 @@
         const active = button.dataset.intent === activeIntent;
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
-        button.disabled = button.dataset.intentScope !== "new" && Boolean(annotation) && !supportsIntent(annotation.type) && button.dataset.intent === "protect";
+        button.disabled = button.dataset.intentScope === "new"
+          ? this.mode === "expand"
+          : Boolean(annotation) && !supportsIntent(annotation.type) && button.dataset.intent === "protect";
       });
     }
 
     onPointerDown(event) {
+      if (this.mode === "expand") return;
       if (event.button !== 0) return;
       const point = this.pointerPoint(event);
       this.nodes.overlay.setPointerCapture(event.pointerId);
@@ -1073,11 +1192,15 @@
     restoreDraft() {
       try {
         const draft = JSON.parse(localStorage.getItem(this.draftKey) || "null");
-        if (!draft || draft.version !== 1 || !Array.isArray(draft.annotations)) return;
+        if (!draft || ![1, 2].includes(draft.version) || !Array.isArray(draft.annotations)) return;
         this.annotations = draft.annotations.filter((annotation) => annotation?.id && annotation?.type && annotation?.geometry);
         this.globalNote = typeof draft.globalNote === "string" ? draft.globalNote : this.globalNote;
+        if (draft.version >= 2) {
+          this.mode = draft.mode === "expand" ? "expand" : "annotate";
+          if (EXPAND_RATIOS.some((ratio) => ratio.id === draft.aspectRatio)) this.aspectRatio = draft.aspectRatio;
+        }
         this.selectedId = this.annotations.at(-1)?.id || null;
-        this.restoredDraft = this.annotations.length > 0;
+        this.restoredDraft = this.annotations.length > 0 || this.mode === "expand";
       } catch {
         this.restoredDraft = false;
       }
@@ -1085,7 +1208,13 @@
 
     saveDraft() {
       try {
-        localStorage.setItem(this.draftKey, JSON.stringify({ version: 1, annotations: this.annotations, globalNote: this.globalNote }));
+        localStorage.setItem(this.draftKey, JSON.stringify({
+          version: 2,
+          mode: this.mode,
+          aspectRatio: this.aspectRatio,
+          annotations: this.annotations,
+          globalNote: this.globalNote
+        }));
       } catch {
         // Draft persistence is optional when site storage is unavailable.
       }
@@ -1216,8 +1345,29 @@
     }
 
     renderList() {
-      this.nodes.count.textContent = String(this.annotations.length);
       this.nodes.list.replaceChildren();
+      if (this.mode === "expand") {
+        const target = calculateExpandedDimensions(
+          this.imageWidth || this.options.naturalWidth,
+          this.imageHeight || this.options.naturalHeight,
+          this.selectedAspectRatio()
+        );
+        this.nodes.briefTitle.textContent = "扩图任务";
+        this.nodes.count.textContent = this.aspectRatio;
+        this.nodes.policyLock.textContent = "原图内容全部锁定";
+        const summary = document.createElement("div");
+        summary.className = "expand-summary";
+        summary.innerHTML = `<strong></strong><span></span>`;
+        summary.querySelector("strong").textContent = `扩展至 ${this.aspectRatio}`;
+        summary.querySelector("span").textContent = target
+          ? `原图保持原尺寸并居中放置，只生成新增区域。目标画布 ${target.width} × ${target.height} px。`
+          : "原图保持原尺寸并居中放置，只生成新增区域。";
+        this.nodes.list.appendChild(summary);
+        return;
+      }
+      this.nodes.briefTitle.textContent = "区域清单";
+      this.nodes.count.textContent = String(this.annotations.length);
+      this.nodes.policyLock.textContent = "未标注区域默认锁定";
       if (!this.annotations.length) {
         const empty = document.createElement("div");
         empty.className = "list-empty";
@@ -1248,14 +1398,20 @@
       const editable = this.annotations.filter((annotation) => (annotation.intent || "edit") === "edit");
       const protectedCount = this.annotations.length - editable.length;
       const missing = editable.filter((annotation) => !annotation.instruction.trim()).length;
-      const valid = editable.length > 0 && missing === 0;
+      const valid = this.mode === "expand"
+        ? EXPAND_RATIOS.some((ratio) => ratio.id === this.aspectRatio)
+        : editable.length > 0 && missing === 0;
       this.nodes.apply.disabled = !valid;
       this.nodes.copyPrompt.disabled = !valid;
-      this.nodes.copyImage.disabled = !hasItems;
-      this.nodes.deleteButton.disabled = !this.selectedId;
-      this.nodes.duplicateButton.disabled = !this.selectedId;
-      this.nodes.undo.disabled = !this.history.length;
-      this.nodes.redo.disabled = !this.future.length;
+      this.nodes.copyImage.disabled = this.mode === "expand" || !hasItems;
+      this.nodes.deleteButton.disabled = this.mode === "expand" || !this.selectedId;
+      this.nodes.duplicateButton.disabled = this.mode === "expand" || !this.selectedId;
+      this.nodes.undo.disabled = this.mode === "expand" || !this.history.length;
+      this.nodes.redo.disabled = this.mode === "expand" || !this.future.length;
+      if (this.mode === "expand") {
+        this.root.querySelector(".completion-note").textContent = `目标 ${this.aspectRatio}，只生成新增画布区域`;
+        return;
+      }
       this.root.querySelector(".completion-note").textContent = !hasItems
         ? "尚未添加标注"
         : missing
@@ -1264,6 +1420,13 @@
     }
 
     validateAnnotations() {
+      if (this.mode === "expand") {
+        if (!EXPAND_RATIOS.some((ratio) => ratio.id === this.aspectRatio)) {
+          this.options.notify("请先选择目标画幅比例。");
+          return false;
+        }
+        return true;
+      }
       const editable = this.annotations.filter((annotation) => (annotation.intent || "edit") === "edit");
       if (!editable.length) {
         this.options.notify("请先添加至少一个修改区。");
@@ -1280,6 +1443,7 @@
     }
 
     buildPrompt() {
+      if (this.mode === "expand") return this.buildExpandPrompt();
       const lines = [
         "请仅以本条消息附带的 PixelBrief-target.png 为唯一图像基准完成以下修改，禁止改用对话中的上一张或最近一张图片。如果本条消息未附带该目标原图，请先提示我补充图片，不要开始生成。标注线、编号和坐标仅用于定位，最终图片中不要保留这些标记。",
         LOCKED_REGION_RULE,
@@ -1300,6 +1464,28 @@
         });
       }
       if (this.globalNote.trim()) lines.push("", `整体要求：${this.globalNote.trim()}`);
+      return lines.join("\n");
+    }
+
+    buildExpandPrompt() {
+      const ratio = this.selectedAspectRatio();
+      const sourceWidth = Math.round(this.imageWidth || this.options.naturalWidth || 0);
+      const sourceHeight = Math.round(this.imageHeight || this.options.naturalHeight || 0);
+      const target = calculateExpandedDimensions(sourceWidth, sourceHeight, ratio);
+      const lines = [
+        `请仅以本条消息附带的 PixelBrief-target.png 为唯一图像基准，将画布扩展为 ${ratio.id}。禁止改用对话中的上一张或最近一张图片。如果本条消息未附带该目标原图，请先提示我补充图片，不要开始生成。`,
+        "",
+        "这是严格的扩图任务，不是重绘、改图、裁切或重新构图：",
+        "1. 原图的全部像素必须完整保留。把原图作为不可编辑的完整图层，保持原尺寸并居中放置在新画布中。",
+        "2. 禁止裁切、缩放、旋转、移动、拉伸、变形、重绘、锐化、调色或覆盖原图的任何部分。",
+        "3. 原图内部的构图、人物、商品、文字、Logo、位置、比例、表情、动作、光线、阴影、色彩、材质、清晰度和整体风格必须完全不变。",
+        "4. 只允许生成目标画幅相对于原图新增的画布区域，并自然延续原图背景的空间、透视、光线、纹理和风格。",
+        "5. 禁止在新增区域复制、增加、删除或移动主体、商品、人物、文字、Logo及任何核心元素。",
+        `6. 输出画幅比例必须严格为 ${ratio.id}。如果原图已经是 ${ratio.id}，不要修改图片，直接告知我当前画幅已经符合要求。`
+      ];
+      if (sourceWidth && sourceHeight && target) {
+        lines.push("", `原图尺寸：${sourceWidth} × ${sourceHeight} px。目标画布尺寸：${target.width} × ${target.height} px。原图必须位于目标画布正中央。`);
+      }
       return lines.join("\n");
     }
 
@@ -1430,8 +1616,11 @@
 
           <aside class="inspector">
             <div class="inspector-heading">
-              <span>标注详情</span>
-              <small>拖动标注移动，拖动控制点调整大小</small>
+              <div class="editor-mode-tabs" role="tablist" aria-label="编辑模式">
+                <button data-editor-mode="annotate" type="button" role="tab" aria-selected="true">局部标注</button>
+                <button data-editor-mode="expand" type="button" role="tab" aria-selected="false">扩展画幅</button>
+              </div>
+              <small class="mode-hint"><span class="annotate-hint">框选需要修改或保护的区域</span><span class="expand-hint">锁定原图，只生成新增画布区域</span></small>
             </div>
             <div class="inspector-empty">
               <div class="empty-symbol"><span></span></div>
@@ -1474,12 +1663,35 @@
                 <button class="delete-button" data-action="delete" type="button">删除标注</button>
               </div>
             </div>
+            <div class="expand-panel">
+              <div class="expand-section-head">
+                <strong>目标画幅</strong>
+                <span>选择扩图后的宽高比例</span>
+              </div>
+              <div class="ratio-grid" role="radiogroup" aria-label="目标画幅比例">
+                ${EXPAND_RATIOS.map((ratio) => `
+                  <button class="ratio-button" data-aspect-ratio="${ratio.id}" type="button" role="radio" aria-checked="false">
+                    <span class="ratio-shape-wrap" aria-hidden="true"><span class="ratio-shape" style="--ratio-width:${ratio.width};--ratio-height:${ratio.height}"></span></span>
+                    <strong>${ratio.id}</strong>
+                  </button>
+                `).join("")}
+              </div>
+              <div class="dimension-card">
+                <div><span>原图</span><strong class="source-dimensions">读取中</strong></div>
+                <div><span>目标</span><strong class="target-dimensions">读取中</strong></div>
+                <p class="expand-direction">将自动计算新增画布区域</p>
+              </div>
+              <div class="content-lock-card">
+                <span class="lock-indicator" aria-hidden="true">锁</span>
+                <div><strong>原图内容完全锁定</strong><p>不裁切、不缩放、不移动、不重绘。原图居中，只扩展画布之外的区域。</p></div>
+              </div>
+            </div>
           </aside>
         </section>
 
         <footer class="briefbar">
           <div class="brief-head">
-            <div><strong>区域清单 <span class="annotation-count">0</span></strong><span class="policy-lock">未标注区域默认锁定</span><span class="completion-note">尚未添加标注</span></div>
+            <div><strong><span class="brief-title-text">区域清单</span> <span class="annotation-count">0</span></strong><span class="policy-lock">未标注区域默认锁定</span><span class="completion-note">尚未添加标注</span></div>
             <label class="global-note-wrap">
               <span>整体要求</span>
               <input class="global-note" type="text" aria-label="整体要求" />
@@ -1585,11 +1797,26 @@
       .intent-rail button { height: 27px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-size: 10px; font-weight: 700; }
       .intent-rail button[data-intent='edit'].active { border-color: rgba(255, 77, 79, .48); background: rgba(255, 77, 79, .16); color: #ff9b9c; }
       .intent-rail button[data-intent='protect'].active { border-color: rgba(38, 132, 255, .52); background: rgba(38, 132, 255, .18); color: #91c2ff; }
-      .canvas-area { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #3a3d3b; background-image: radial-gradient(rgba(242, 248, 245, .055) 1px, transparent 1px); background-size: 18px 18px; }
+      .canvas-area { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #363a38; }
       .canvas-area::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 90px rgba(14, 16, 15, .32); }
-      .image-stage { position: relative; flex: none; transform-origin: center; box-shadow: 0 22px 70px rgba(8, 10, 9, .38); will-change: transform; }
-      .source-image { display: block; width: 100%; height: 100%; object-fit: fill; user-select: none; -webkit-user-drag: none; }
-      .annotation-layer, .preview-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+      .image-stage { position: relative; flex: none; transform-origin: center; isolation: isolate; will-change: transform; }
+      .image-stage::before {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        z-index: 0;
+        display: none;
+        width: var(--expand-frame-width, 100%);
+        height: var(--expand-frame-height, 100%);
+        border: 2px solid rgba(143, 229, 192, .72);
+        background: #292d2b;
+        box-shadow: 0 22px 70px rgba(8, 10, 9, .42), inset 0 0 0 1px rgba(255, 255, 255, .05);
+        transform: translate(-50%, -50%);
+      }
+      .image-stage[data-expand-ready='true']::before { display: block; }
+      .source-image { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: fill; user-select: none; -webkit-user-drag: none; box-shadow: 0 14px 42px rgba(8, 10, 9, .35); }
+      .annotation-layer, .preview-layer { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; overflow: visible; }
       .preview-layer { pointer-events: none; }
       .annotation-layer[data-tool='hand'] { cursor: grab; }
       .annotation-layer[data-tool='hand']:active { cursor: grabbing; }
@@ -1622,7 +1849,7 @@
       .loading-state[hidden] { display: none; }
       .loading-state strong { font-size: 13px; }
       .loading-state > span:last-child { color: var(--muted); font-size: 11px; line-height: 1.5; }
-      .loading-bar { width: 100%; height: 3px; margin-bottom: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--accent) 0 35%, #39413d 35%); animation: loading 1.3s ease-in-out infinite alternate; transform-origin: left; }
+      .loading-bar { width: 100%; height: 3px; margin-bottom: 7px; border-radius: 4px; background: var(--accent); animation: loading 1.3s ease-in-out infinite alternate; transform-origin: left; }
       .loading-state.error .loading-bar { display: none; }
       @keyframes loading { from { transform: scaleX(.45); } to { transform: scaleX(1); } }
       .zoom-controls { position: absolute; left: 18px; bottom: 17px; z-index: 4; display: flex; align-items: center; gap: 5px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 13px; background: rgba(29, 32, 31, .92); box-shadow: 0 12px 30px rgba(8, 10, 9, .22); backdrop-filter: blur(12px); }
@@ -1631,8 +1858,13 @@
       .zoom-label { min-width: 47px; text-align: center; color: var(--muted); font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
       .inspector { min-width: 0; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
       .inspector-heading { min-height: 66px; padding: 15px 17px 13px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
-      .inspector-heading > span { font-size: 13px; font-weight: 650; }
       .inspector-heading small { color: var(--muted); font-size: 10px; }
+      .editor-mode-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: #171a18; }
+      .editor-mode-tabs button { min-width: 0; min-height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-size: 11px; font-weight: 650; }
+      .editor-mode-tabs button:hover { color: var(--text); background: #242826; }
+      .editor-mode-tabs button.active { border-color: rgba(143, 229, 192, .34); background: var(--accent-dark); color: var(--accent); }
+      .mode-hint { min-height: 15px; padding-top: 2px; }
+      .expand-hint { display: none; }
       .inspector-empty { padding: 54px 25px; text-align: center; }
       .inspector-empty[hidden], .inspector-form[hidden] { display: none; }
       .empty-symbol { width: 52px; height: 52px; margin: 0 auto 15px; border: 1px solid var(--line-strong); border-radius: 14px; display: grid; place-items: center; background: #232725; }
@@ -1677,6 +1909,54 @@
       .duplicate-button:hover { background: #303532; }
       .delete-button { border: 1px solid rgba(232, 145, 145, .25); background: rgba(95, 42, 42, .18); color: #efb2b2; }
       .delete-button:hover { background: rgba(95, 42, 42, .3); }
+      .expand-panel { display: none; padding: 17px; }
+      .expand-section-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 13px; }
+      .expand-section-head strong { font-size: 13px; }
+      .expand-section-head span { color: var(--muted); font-size: 10px; }
+      .ratio-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+      .ratio-button {
+        min-width: 0;
+        min-height: 68px;
+        padding: 8px 5px 7px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: #242826;
+        color: #d8e1dc;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+      }
+      .ratio-button:hover { border-color: var(--line-strong); background: #2c312e; }
+      .ratio-button.active { border-color: rgba(143, 229, 192, .58); background: var(--accent-dark); color: var(--accent); box-shadow: inset 0 0 0 1px rgba(143, 229, 192, .12); }
+      .ratio-button strong { font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .ratio-shape-wrap { width: 38px; height: 28px; display: grid; place-items: center; }
+      .ratio-shape {
+        width: min(36px, calc(26px * var(--ratio-width) / var(--ratio-height)));
+        height: min(26px, calc(36px * var(--ratio-height) / var(--ratio-width)));
+        border: 1.5px solid currentColor;
+        border-radius: 3px;
+        background: rgba(216, 225, 220, .06);
+      }
+      .dimension-card { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #222624; display: grid; gap: 9px; }
+      .dimension-card > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      .dimension-card span { color: var(--muted); font-size: 10px; }
+      .dimension-card strong { color: #dbe4df; font: 650 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .dimension-card p { margin: 2px 0 0; padding-top: 9px; border-top: 1px solid var(--line); color: var(--accent); font-size: 10px; line-height: 1.45; }
+      .content-lock-card { margin-top: 12px; padding: 12px; border: 1px solid rgba(38, 132, 255, .3); border-radius: 10px; background: rgba(38, 132, 255, .09); display: flex; align-items: flex-start; gap: 10px; }
+      .lock-indicator { flex: 0 0 auto; width: 28px; height: 28px; border: 1px solid rgba(145, 194, 255, .45); border-radius: 8px; display: grid; place-items: center; color: #a9ceff; background: rgba(38, 132, 255, .13); font-size: 10px; font-weight: 750; }
+      .content-lock-card strong { display: block; color: #c5dcfa; font-size: 11px; }
+      .content-lock-card p { margin: 5px 0 0; color: #91a6c0; font-size: 9px; line-height: 1.55; }
+      .editor-shell[data-editor-mode='expand'] .expand-panel { display: block; }
+      .editor-shell[data-editor-mode='expand'] .inspector-empty,
+      .editor-shell[data-editor-mode='expand'] .inspector-form { display: none; }
+      .editor-shell[data-editor-mode='expand'] .annotate-hint { display: none; }
+      .editor-shell[data-editor-mode='expand'] .expand-hint { display: inline; }
+      .editor-shell[data-editor-mode='expand'] .toolrail { opacity: .42; pointer-events: none; }
+      .editor-shell[data-editor-mode='expand'] .annotation-layer,
+      .editor-shell[data-editor-mode='expand'] .preview-layer { visibility: hidden; pointer-events: none; }
       .briefbar { min-width: 0; padding: 12px 16px 14px; border-top: 1px solid var(--line); background: #181b1a; }
       .brief-head { height: 38px; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
       .brief-head > div { display: flex; align-items: baseline; gap: 10px; }
@@ -1689,6 +1969,9 @@
       .brief-body { height: 116px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 15px; }
       .annotation-list { min-width: 0; display: flex; gap: 8px; overflow-x: auto; padding-bottom: 5px; align-items: stretch; scrollbar-color: #4c5551 transparent; scrollbar-width: thin; }
       .list-empty { width: 100%; min-width: 280px; display: grid; place-items: center; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); font-size: 11px; }
+      .expand-summary { width: 100%; min-width: 280px; padding: 18px; border: 1px solid rgba(143, 229, 192, .24); border-radius: 12px; background: #202522; display: flex; flex-direction: column; justify-content: center; gap: 7px; }
+      .expand-summary strong { color: var(--accent); font-size: 13px; }
+      .expand-summary span { color: #b5c0ba; font-size: 10px; line-height: 1.5; }
       .brief-item { flex: 0 0 224px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #222624; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 9px; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
       .brief-item:hover { background: #292e2b; transform: translateY(-1px); }
       .brief-item.selected { border-color: rgba(143, 229, 192, .45); background: var(--accent-dark); }
@@ -1708,6 +1991,9 @@
       .primary-button { grid-column: 1 / -1; border: 1px solid var(--accent); background: var(--accent); color: #10231d; font-size: 13px; }
       .primary-button:hover { background: #a4edcf; }
       .secondary-button:active, .primary-button:active { transform: scale(.985); }
+      .editor-shell[data-editor-mode='expand'] .global-note-wrap { display: none; }
+      .editor-shell[data-editor-mode='expand'] [data-action='copy-image'] { display: none; }
+      .editor-shell[data-editor-mode='expand'] [data-action='copy-prompt'] { grid-column: 1 / -1; }
       .editor-shell[data-ui-size='comfortable'] { grid-template-rows: 70px minmax(0, 1fr) 200px; }
       .editor-shell[data-ui-size='comfortable'] .topbar { padding-inline: 20px 22px; }
       .editor-shell[data-ui-size='comfortable'] .brand-mark { width: 36px; height: 36px; }

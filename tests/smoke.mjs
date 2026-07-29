@@ -6,7 +6,7 @@ const background = await readFile(new URL("../background.js", import.meta.url), 
 const content = await readFile(new URL("../content.js", import.meta.url), "utf8");
 
 assert.equal(manifest.manifest_version, 3);
-assert.equal(manifest.version, "0.3.2");
+assert.equal(manifest.version, "0.4.0");
 assert.equal(manifest.background.service_worker, "background.js");
 assert.deepEqual(manifest.permissions.sort(), ["activeTab", "clipboardWrite", "scripting"].sort());
 assert.ok(!manifest.host_permissions, "MVP should not request persistent host access");
@@ -41,6 +41,18 @@ assert.match(content, /restoreDraft/);
 assert.match(content, /saveDraft/);
 assert.match(content, /pixelbrief-ui-size/);
 assert.match(content, /data-action="ui-larger"/);
+assert.match(content, /shortEdge < 120/);
+assert.match(content, /longEdge < 260/);
+assert.match(content, /renderedArea < 30000/);
+assert.doesNotMatch(content, /closest\("nav, header, button, \[role='button'\]"\)/);
+assert.match(content, /data-editor-mode="expand"/);
+assert.match(content, /calculateExpandedDimensions/);
+assert.match(content, /原图的全部像素必须完整保留/);
+assert.match(content, /只允许生成目标画幅相对于原图新增的画布区域/);
+assert.match(content, /原图内容完全锁定/);
+for (const ratio of ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9"]) {
+  assert.ok(content.includes(ratio), `Missing expansion ratio ${ratio}`);
+}
 for (const color of ["#ff4d4f", "#ffd43b", "#2684ff", "#111827", "#f8fafc"]) {
   assert.match(content, new RegExp(color));
 }

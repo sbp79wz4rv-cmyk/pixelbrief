@@ -6,7 +6,9 @@ Security fixes are provided for the latest released version of PixelBrief.
 
 | Version | Supported |
 | --- | --- |
-| 0.3.2 | Yes |
+| 0.4.0 | Yes |
+| 0.3.3 | No |
+| 0.3.2 | No |
 | 0.3.1 | No |
 | Earlier versions | No |
 

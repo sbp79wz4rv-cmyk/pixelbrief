@@ -18,6 +18,9 @@ It adds a focused annotation workspace to images on the ChatGPT website. Designe
 - Red, yellow, blue, black, white, and green annotation colors.
 - Four line widths, duplicate, delete, undo, redo, and keyboard nudging.
 - Canvas zoom, fit, and pan controls.
+- A dedicated canvas expansion mode that keeps the complete source image centered and locked while generating only the added canvas area.
+- Nine common ecommerce ratios: 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and 16:9.
+- A live target-canvas preview with calculated output dimensions and expansion direction.
 - 100%, 120%, and 140% interface sizes with a two-column large-screen toolbar.
 - Per-image local draft recovery.
 - The selected source image is attached to the current message, so an older conversation image can be edited without falling back to the most recent image.
@@ -56,9 +59,9 @@ Clone this repository and load the repository directory as an unpacked extension
 1. Open `https://chatgpt.com/`.
 2. Click the PixelBrief browser action to enable it for the current tab.
 3. Hover over a generated image and choose **Annotate changes**.
-4. Add editable or protected regions.
-5. Describe the intended result for each editable region.
-6. Choose **Fill into ChatGPT**, review the instruction, and send it yourself.
+4. For a local edit, add editable or protected regions and describe each requested result.
+5. For outpainting, switch to **Expand canvas**, choose a target ratio, and review the calculated dimensions.
+6. Fill the instruction and selected source image into ChatGPT, review them, and send the message yourself.
 
 Use the `A-` and `A+` controls in the top bar to adjust the interface size. PixelBrief remembers the preference for the site.
 
